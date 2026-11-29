@@ -262,7 +262,13 @@ tasks:
           export SBOM_DOCUMENT_NAMESPACE="https://spdx.org/spdxdocs/uds-${SBOM_PRODUCT_SLUG}-${product_version}-${SBOM_FLAVOR}-${namespace_timestamp}"
           export SBOM_PACKAGE_ID="SPDXRef-Package-${SBOM_PRODUCT_SLUG}"
           # Syft's Bitnami cataloger requires both this PURL prefix and the /opt/bitnami SPDX path below.
-          export SBOM_PURL="pkg:bitnami-uds/${SBOM_PRODUCT_SLUG}@${product_version}-0"
+          purl_version="${product_version}"
+          # The Bitnami cataloger parses the PURL version as semver.
+          # Keep the original four-part version in SPDX and CPE.
+          if [[ "${product_version}" =~ ^([0-9]+\.[0-9]+\.[0-9]+)\.([0-9]+)$ ]]; then
+            purl_version="${BASH_REMATCH[1]}+vendor.${BASH_REMATCH[2]}"
+          fi
+          export SBOM_PURL="pkg:bitnami-uds/${SBOM_PRODUCT_SLUG}@${purl_version}-0"
           export SBOM_PRODUCT_VERSION="${product_version}"
 
           uds zarf tools yq -n -o=json '
