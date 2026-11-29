@@ -42,6 +42,10 @@ on:
         # renovate: datasource=github-tags depName=anchore/grype versioning=semver
         default: v0.121.3
         type: string
+      udsPkSourceRevision:
+        description: Full commit SHA in du-jonathanagustin/uds-pk for packages that need an unreleased scanner fix
+        default: ""
+        type: string
 
 # Permissions for the GITHUB_TOKEN used by the workflow.
 permissions:
@@ -58,8 +62,6 @@ concurrency:
 jobs:
   scan-and-compare:
     runs-on: ubuntu-latest
-    outputs:
-      sboms: ${{ steps.get-sboms.outputs.sboms }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,6 +89,49 @@ jobs:
 
           uds run actions:install-deps
         shell: bash
+
+      - name: Validate scanner source revision
+        if: inputs.udsPkSourceRevision != ''
+        shell: bash
+        env:
+          UDS_PK_SOURCE_REVISION: ${{ inputs.udsPkSourceRevision }}
+        run: |
+          if [[ ! "$UDS_PK_SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::udsPkSourceRevision must be a full commit SHA"
+            exit 1
+          fi
+
+      - name: Check out pinned scanner source
+        if: inputs.udsPkSourceRevision != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: du-jonathanagustin/uds-pk
+          ref: ${{ inputs.udsPkSourceRevision }}
+          path: .uds-pk-source
+          persist-credentials: false
+
+      - name: Set up scanner toolchain
+        if: inputs.udsPkSourceRevision != ''
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .uds-pk-source/go.mod
+          cache: false
+
+      - name: Build pinned scanner
+        if: inputs.udsPkSourceRevision != ''
+        working-directory: .uds-pk-source
+        shell: bash
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: "off"
+          UDS_PK_SOURCE_REVISION: ${{ inputs.udsPkSourceRevision }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$UDS_PK_SOURCE_REVISION"
+          echo "Building uds-pk at $UDS_PK_SOURCE_REVISION"
+          mkdir -p "$RUNNER_TEMP/uds-pk-bin"
+          go build -mod=readonly -trimpath -o "$RUNNER_TEMP/uds-pk-bin/uds-pk" .
+          echo "$RUNNER_TEMP/uds-pk-bin" >> "$GITHUB_PATH"
 
       - name: Resolve Zarf package definition
         id: package-definition
