@@ -32,6 +32,9 @@ inputs:
   uds-pk:
     description: Whether to use uds-pk for publishing
     default: "true"
+  uds-pk-source-revision:
+    description: Full commit SHA in du-jonathanagustin/uds-pk for packages that need an unreleased publisher fix
+    default: ""
   team:
     description: Team path segment for release checks outside the uds-packages organization
     default: ""
@@ -145,6 +148,48 @@ runs:
         echo "Resolved arch: ${resolved_arch}"
         echo "Resolved base-repo: ${resolved_base_repo}"
       shell: bash
+
+    - name: Validate publisher source revision
+      if: steps.parse-inputs.outputs.uds-pk == 'true' && inputs.uds-pk-source-revision != ''
+      shell: bash
+      env:
+        UDS_PK_SOURCE_REVISION: ${{ inputs.uds-pk-source-revision }}
+      run: |
+        if [[ ! "$UDS_PK_SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::uds-pk-source-revision must be a full commit SHA"
+          exit 1
+        fi
+
+    - name: Check out pinned publisher source
+      if: steps.parse-inputs.outputs.uds-pk == 'true' && inputs.uds-pk-source-revision != ''
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: du-jonathanagustin/uds-pk
+        ref: ${{ inputs.uds-pk-source-revision }}
+        path: .git/uds-pk-release-source
+        persist-credentials: false
+
+    - name: Set up publisher toolchain
+      if: steps.parse-inputs.outputs.uds-pk == 'true' && inputs.uds-pk-source-revision != ''
+      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version-file: .git/uds-pk-release-source/go.mod
+        cache: false
+
+    - name: Build pinned publisher
+      if: steps.parse-inputs.outputs.uds-pk == 'true' && inputs.uds-pk-source-revision != ''
+      working-directory: .git/uds-pk-release-source
+      shell: bash
+      env:
+        GOTOOLCHAIN: local
+        GOWORK: "off"
+        UDS_PK_SOURCE_REVISION: ${{ inputs.uds-pk-source-revision }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$UDS_PK_SOURCE_REVISION"
+        mkdir -p "$RUNNER_TEMP/uds-pk-bin"
+        go build -mod=readonly -trimpath -o "$RUNNER_TEMP/uds-pk-bin/uds-pk" .
+        echo "$RUNNER_TEMP/uds-pk-bin" >> "$GITHUB_PATH"
 
     - name: Publish Packages/Bundles - release-please
       if: ${{ steps.parse-inputs.outputs.uds-pk == 'false' }}
