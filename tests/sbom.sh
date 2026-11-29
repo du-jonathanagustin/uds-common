@@ -68,6 +68,7 @@ assert_archive_tag() {
 
 inspect_package() {
   local workspace=$1 slug=$2 version=$3 cpe=$4
+  local expected_purl=${5:-pkg:bitnami-uds/$slug@$version-0}
   local packages=() package
   while IFS= read -r package; do
     packages+=("$package")
@@ -82,14 +83,14 @@ inspect_package() {
   done < <(find "$workspace/inspected-sbom" -type f -name '*.json')
   [[ ${#sboms[@]} -gt 0 ]] || fail "No packaged SBOMs found for $slug"
   if ! jq -e -s --arg version "$version" --arg cpe "$cpe" \
-    --arg purl "pkg:bitnami-uds/$slug@$version-0" '
+    --arg purl "$expected_purl" '
       [.[] | .artifacts[]? | select(.purl == $purl)]
       | length > 0 and all(.[];
           .version == $version
           and any(.cpes[]?; (if type == "object" then .cpe else . end) == $cpe)
         )
     ' "${sboms[@]}"; then
-    echo "Expected version=$version cpe=$cpe purl=pkg:bitnami-uds/$slug@$version-0" >&2
+    echo "Expected version=$version cpe=$cpe purl=$expected_purl" >&2
     jq -s '[.[] | .artifacts[]? | {name, version, purl, cpes, foundBy}]' "${sboms[@]}" >&2
     fail "Packaged SBOM is missing the expected version, CPE, or PURL for $slug"
   fi
@@ -111,6 +112,19 @@ for flavor in upstream alternate; do
     || fail "Missing OCI image archive relative to the requested definition path"
   inspect_package "$workspace" sbom-fixture "$version" "${fixture_cpe/\*/$version}"
 done
+
+# A four-part product version must survive cataloging with its original CPE.
+workspace="$test_dir/fixture-four-part"
+prepare_fixture "$workspace"
+version=23.26.3.0
+uds zarf tools yq -i '
+  .flavors[0].version = "23.26.3-oracle.0.uds.0"
+  | .flavors[0].productVersion = "23.26.3.0"
+' "$workspace/definition/releaser.yaml"
+create_package "$workspace" upstream definition "$fixture_cpe"
+assert_archive_tag "$workspace/definition" upstream sbom-fixture "$version"
+inspect_package "$workspace" sbom-fixture "$version" "${fixture_cpe/\*/$version}" \
+  'pkg:bitnami-uds/sbom-fixture@23.26.3%2Bvendor.0-0'
 
 # Invalid releaser flavor selection must fail before building or packaging an image.
 for scenario in missing duplicate; do

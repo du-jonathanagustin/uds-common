@@ -170,7 +170,12 @@ tasks:
             echo "Expected exactly one releaser version for flavor '${SBOM_FLAVOR}', found ${release_count}." >&2
             exit 1
           fi
-          product_version="$(printf '%s' "${release_versions}" | sed -E 's/-uds\.[0-9]+$//')"
+          product_version="$(
+            uds zarf tools yq -r '
+              .flavors[] | select(.name == strenv(SBOM_FLAVOR))
+              | .productVersion // (.version | sub("-uds[.][0-9]+$"; ""))
+            ' "${releaser}"
+          )"
           if [[ ! "${product_version}" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ || "${product_version}" == "null" || "${product_version}" == "dev" || "${product_version}" == "latest" ]]; then
             echo "Invalid SBOM product version '${product_version}' for flavor '${SBOM_FLAVOR}'." >&2
             exit 1
@@ -262,7 +267,13 @@ tasks:
           export SBOM_DOCUMENT_NAMESPACE="https://spdx.org/spdxdocs/uds-${SBOM_PRODUCT_SLUG}-${product_version}-${SBOM_FLAVOR}-${namespace_timestamp}"
           export SBOM_PACKAGE_ID="SPDXRef-Package-${SBOM_PRODUCT_SLUG}"
           # Syft's Bitnami cataloger requires both this PURL prefix and the /opt/bitnami SPDX path below.
-          export SBOM_PURL="pkg:bitnami-uds/${SBOM_PRODUCT_SLUG}@${product_version}-0"
+          purl_version="${product_version}"
+          # The Bitnami cataloger parses the PURL version as semver.
+          # Keep the original four-part version in SPDX and CPE.
+          if [[ "${product_version}" =~ ^([0-9]+\.[0-9]+\.[0-9]+)\.([0-9]+)$ ]]; then
+            purl_version="${BASH_REMATCH[1]}+vendor.${BASH_REMATCH[2]}"
+          fi
+          export SBOM_PURL="pkg:bitnami-uds/${SBOM_PRODUCT_SLUG}@${purl_version}-0"
           export SBOM_PRODUCT_VERSION="${product_version}"
 
           uds zarf tools yq -n -o=json '
