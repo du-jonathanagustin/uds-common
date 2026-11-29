@@ -117,7 +117,10 @@ done
 workspace="$test_dir/fixture-four-part"
 prepare_fixture "$workspace"
 version=23.26.3.0
-uds zarf tools yq -i '.flavors[0].version = "23.26.3.0-uds.0"' "$workspace/definition/releaser.yaml"
+uds zarf tools yq -i '
+  .flavors[0].version = "23.26.3-oracle.0.uds.0"
+  | .flavors[0].productVersion = "23.26.3.0"
+' "$workspace/definition/releaser.yaml"
 create_package "$workspace" upstream definition "$fixture_cpe"
 assert_archive_tag "$workspace/definition" upstream sbom-fixture "$version"
 inspect_package "$workspace" sbom-fixture "$version" "${fixture_cpe/\*/$version}" \
