@@ -72,6 +72,8 @@ runs:
           exit 1
         fi
 
-        # Extract upgrade flavors and set output
-        echo "upgrade-flavors=$(yq '.components[] | select(.only | has("flavor")) | .only.flavor' "${PACKAGE_DEFINITION}" | paste -s -d, - || echo '')" >> "$GITHUB_OUTPUT"
+        # The last release can use either the v1beta1 selector or the legacy only field.
+        upgrade_flavors=$(yq -r '.components[] | (.selector.flavor // .only.flavor) | select(tag == "!!str" and length > 0)' \
+          "$PACKAGE_DEFINITION" | paste -s -d, -)
+        printf 'upgrade-flavors=%s\n' "$upgrade_flavors" >> "$GITHUB_OUTPUT"
       shell: bash
