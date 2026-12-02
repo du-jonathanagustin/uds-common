@@ -80,11 +80,18 @@ tasks:
           PACKAGE_NAME=$(cat ${{ .inputs.path }}/zarf.yaml | ./uds zarf tools yq .metadata.name)
           export PACKAGE_NAME
           LOCAL_VERSION=$(cat ../${{ .inputs.bundle_path }}/uds-bundle.yaml | ./uds zarf tools yq '.packages[] | select(.name == env(PACKAGE_NAME)) | .ref' | uniq )
-          # shellcheck disable=SC2157
+          if ! RELEASE_TAGS=$(./uds zarf tools registry ls "${TARGET_REPO}/${PACKAGE_NAME}"); then
+            printf 'Cannot list predecessor tags for %s/%s.\n' "$TARGET_REPO" "$PACKAGE_NAME" >&2
+            exit 1
+          fi
           if [[ -z "${{ .inputs.ignored_versions }}" ]]; then
-            LATEST_VERSION=$(./uds zarf tools registry ls "${TARGET_REPO}/${PACKAGE_NAME}" | grep "${{ .inputs.flavor }}" | sort -V | tail -1)
+            LATEST_VERSION=$(printf '%s\n' "$RELEASE_TAGS" | grep "${{ .inputs.flavor }}" | sort -V | tail -1)
           else
-            LATEST_VERSION=$(./uds zarf tools registry ls "${TARGET_REPO}/${PACKAGE_NAME}" | grep -v "${{ .inputs.ignored_versions }}" | grep "${{ .inputs.flavor }}" | sort -V | tail -1)
+            LATEST_VERSION=$(printf '%s\n' "$RELEASE_TAGS" | grep -v "${{ .inputs.ignored_versions }}" | grep "${{ .inputs.flavor }}" | sort -V | tail -1)
+          fi
+          if [ -z "$LATEST_VERSION" ]; then
+            printf 'No predecessor tag for %s/%s and flavor %s.\n' "$TARGET_REPO" "$PACKAGE_NAME" "${{ .inputs.flavor }}" >&2
+            exit 1
           fi
           BUNDLE_NAME=$(cat ${{ .inputs.bundle_path }}/uds-bundle.yaml | ./uds zarf tools yq .metadata.name)
           PREVIOUS_BUNDLE_VERSION=$(cat ${{ .inputs.bundle_path }}/uds-bundle.yaml | ./uds zarf tools yq .metadata.version)
@@ -92,7 +99,6 @@ tasks:
           # Pulls latest published zarf package
           ./uds zarf package pull \
             "oci://${TARGET_REPO}/${PACKAGE_NAME}:${LATEST_VERSION}" \
-            --no-progress \
             -o ${{ .inputs.path }}
 
           # NOTE: This does not include the flavor suffix because the bundle will need to reference all flavors easily
