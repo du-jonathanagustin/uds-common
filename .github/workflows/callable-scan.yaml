@@ -47,6 +47,28 @@ on:
         default: ""
         type: string
 
+      scanFlavor:
+        description: Flavor selected for a package-scoped scan
+        default: ""
+        type: string
+      scanArchitecture:
+        description: Architecture selected for a package-scoped scan
+        default: ""
+        type: string
+      localCatalogRepository:
+        description: Repository of the local image whose verified product catalog the package build exports
+        default: ""
+        type: string
+
+      releasedPackageOrganization:
+        description: Organization publishing the released scan comparison packages
+        default: ""
+        type: string
+    secrets:
+      releasedPackageReadToken:
+        description: Token with read access to the released comparison packages
+        required: false
+
 # Permissions for the GITHUB_TOKEN used by the workflow.
 permissions:
   contents: read # Allows reading the content of the repository.
@@ -56,7 +78,7 @@ permissions:
 
 # Abort prior jobs in the same workflow / PR
 concurrency:
-  group: scan-${{ github.ref }}
+  group: scan-${{ github.ref }}-${{ inputs.scanFlavor }}-${{ inputs.scanArchitecture }}
   cancel-in-progress: true
 
 jobs:
@@ -157,19 +179,66 @@ jobs:
 
           echo "path=${PACKAGE_DEFINITION}" >> "$GITHUB_OUTPUT"
 
+      - name: Build and verify the candidate product catalog
+        if: inputs.localCatalogRepository != ''
+        shell: bash
+        env:
+          SCAN_FLAVOR: ${{ inputs.scanFlavor }}
+          SCAN_ARCHITECTURE: ${{ inputs.scanArchitecture }}
+          CATALOG_REPOSITORY: ${{ inputs.localCatalogRepository }}
+          PACKAGE_DEFINITION: ${{ steps.package-definition.outputs.path }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SCAN_FLAVOR" =~ ^[a-z0-9][a-z0-9._-]*$ || ! "$SCAN_ARCHITECTURE" =~ ^(amd64|arm64)$ ]]; then
+            echo "::error::A local product catalog requires one explicit scan flavor and architecture"
+            exit 1
+          fi
+          git rev-parse HEAD
+          if [[ ! -e ./zarf ]]; then
+            printf '%s\n' '#!/usr/bin/env bash' 'exec uds zarf "$@"' > ./zarf
+            chmod +x ./zarf
+          fi
+          catalog="$RUNNER_TEMP/current-product-sbom.json"
+          UDS_ARCHITECTURE="$SCAN_ARCHITECTURE" uds run create-release-package \
+            --set "FLAVOR=$SCAN_FLAVOR" --with "catalogOutput=$catalog"
+          test -s "$catalog"
+
+          image=$(uds zarf tools yq -er '
+            [.components[]
+              | select((.selector.flavor // .only.flavor // "") == strenv(SCAN_FLAVOR))
+              | select((.selector.architecture // .only.cluster.architecture // strenv(SCAN_ARCHITECTURE)) == strenv(SCAN_ARCHITECTURE))
+              | .imageArchives[]?.images[]?
+              | (.name // .)
+              | select(startswith(strenv(CATALOG_REPOSITORY) + ":"))]
+            | select(length == 1) | .[0]
+          ' "$PACKAGE_DEFINITION")
+          if [[ ! "$image" =~ ^[a-zA-Z0-9._/:+-]+$ ]]; then
+            echo "::error::Could not bind the exported product catalog to one declared local image"
+            exit 1
+          fi
+          printf 'UDS_CURRENT_PRODUCT_CATALOG=%s/%s=%s\n' "$SCAN_FLAVOR" "$image" "$catalog" >> "$GITHUB_ENV"
+
       - name: Compare scans
         id: compare-scans
         shell: bash
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          REPO_OWNER: ${{ github.repository_owner }}
+          GITHUB_TOKEN: ${{ secrets.releasedPackageReadToken || github.token }}
+          REPO_OWNER: ${{ inputs.releasedPackageOrganization || github.repository_owner }}
           PACKAGE_PREFIX: ${{ inputs.packagePrefix }}
           PRIVATE_PACKAGE_PREFIX: ${{ inputs.privatePackagePrefix }}
           GRYPE_VERSION: ${{ inputs.grypeVersion }}
+          SCAN_FLAVOR: ${{ inputs.scanFlavor }}
+          SCAN_ARCHITECTURE: ${{ inputs.scanArchitecture }}
         run: |
           curl -sSfL https://get.anchore.io/grype | sudo sh -s -- -b /usr/local/bin "${GRYPE_VERSION}"
 
-          uds-pk scan compare \
+          scan_args=()
+          if [[ -n "$SCAN_FLAVOR" ]]; then scan_args+=(--scan-flavor "$SCAN_FLAVOR"); fi
+          if [[ -n "$SCAN_ARCHITECTURE" ]]; then scan_args+=(--scan-architecture "$SCAN_ARCHITECTURE"); fi
+          if [[ -n "${UDS_CURRENT_PRODUCT_CATALOG:-}" ]]; then
+            scan_args+=(--local-image-sbom "$UDS_CURRENT_PRODUCT_CATALOG")
+          fi
+          uds-pk scan compare "${scan_args[@]}" \
             --public-packages-prefix "${PACKAGE_PREFIX}" \
             --private-packages-prefix "${PRIVATE_PACKAGE_PREFIX}" \
             --zarf-yaml-path "${{ steps.package-definition.outputs.path }}" --verbose \
@@ -182,7 +251,7 @@ jobs:
 
           echo "Characters in comparison: ${CHAR_COUNT}"
 
-          if [[ $CHAR_COUNT -gt 65536 ]]; then
+          if [[ -n "$SCAN_FLAVOR" || $CHAR_COUNT -gt 65536 ]]; then
             echo "artifact=true" >> "$GITHUB_OUTPUT"
           else
             echo "artifact=false" >> "$GITHUB_OUTPUT"
@@ -204,11 +273,11 @@ jobs:
         if: ${{ steps.compare-scans.outputs.artifact == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: scan-comparison
+          name: ${{ inputs.scanFlavor != '' && format('scan-comparison-{0}-{1}', inputs.scanFlavor, inputs.scanArchitecture) || 'scan-comparison' }}
           path: comment.md
 
       - name: Post comment about artifact
-        if: ${{ steps.compare-scans.outputs.artifact == 'true' }}
+        if: ${{ steps.compare-scans.outputs.artifact == 'true' && inputs.scanFlavor == '' }}
         env:
           GH_TOKEN: ${{ github.token }}
         # If the comment is too long, means there's a lot of images so we want to have them collapsed to minimize the comment size
