@@ -37,6 +37,10 @@ on:
         description: The prefix for private packages
         default: private
         type: string
+      releasedPackageOrganization:
+        description: GitHub organization that owns the released comparison packages
+        default: ""
+        type: string
       grypeVersion:
         description: The grype version to install
         # renovate: datasource=github-tags depName=anchore/grype versioning=semver
@@ -46,6 +50,11 @@ on:
         description: Full commit SHA in du-jonathanagustin/uds-pk for packages that need an unreleased scanner fix
         default: ""
         type: string
+
+    secrets:
+      releasedPackageReadToken:
+        description: Read credential for the released comparison packages when the caller token lacks access
+        required: false
 
 # Permissions for the GITHUB_TOKEN used by the workflow.
 permissions:
@@ -161,19 +170,43 @@ jobs:
         id: compare-scans
         shell: bash
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          REPO_OWNER: ${{ github.repository_owner }}
+          GITHUB_TOKEN: ${{ secrets.releasedPackageReadToken || github.token }}
+          REPO_OWNER: ${{ inputs.releasedPackageOrganization || github.repository_owner }}
+          RELEASED_PACKAGE_ORGANIZATION: ${{ inputs.releasedPackageOrganization }}
+          PACKAGE_DEFINITION: ${{ steps.package-definition.outputs.path }}
           PACKAGE_PREFIX: ${{ inputs.packagePrefix }}
           PRIVATE_PACKAGE_PREFIX: ${{ inputs.privatePackagePrefix }}
           GRYPE_VERSION: ${{ inputs.grypeVersion }}
         run: |
+          if [[ -n "$RELEASED_PACKAGE_ORGANIZATION" ]]; then
+            if [[ ! "$REPO_OWNER" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$ ]]; then
+              echo "::error::releasedPackageOrganization must be a GitHub organization name"
+              exit 1
+            fi
+
+            package_name=$(uds zarf tools yq -er '.metadata.name | select(length > 0)' "$PACKAGE_DEFINITION")
+            readable=false
+            for prefix in "$PACKAGE_PREFIX" "$PRIVATE_PACKAGE_PREFIX"; do
+              package_path="${prefix:+$prefix/}$package_name"
+              encoded_path=$(jq -rn --arg path "$package_path" '$path | @uri')
+              if GH_TOKEN="$GITHUB_TOKEN" gh api "orgs/$REPO_OWNER/packages/container/$encoded_path" >/dev/null 2>&1; then
+                readable=true
+                echo "Comparison package is readable: $REPO_OWNER/$package_path"
+              fi
+            done
+            if [[ "$readable" == false ]]; then
+              echo "::error::No released comparison package for $package_name is readable in $REPO_OWNER; grant package read access to the caller or configure releasedPackageReadToken"
+              exit 1
+            fi
+          fi
+
           curl -sSfL https://get.anchore.io/grype | sudo sh -s -- -b /usr/local/bin "${GRYPE_VERSION}"
 
           uds-pk scan compare \
             --public-packages-prefix "${PACKAGE_PREFIX}" \
             --private-packages-prefix "${PRIVATE_PACKAGE_PREFIX}" \
-            --zarf-yaml-path "${{ steps.package-definition.outputs.path }}" --verbose \
-            --allow-different-images --repo-owner "$REPO_OWNER" --allow-different-images > comment.md
+            --zarf-yaml-path "$PACKAGE_DEFINITION" --verbose \
+            --allow-different-images --repo-owner "$REPO_OWNER" > comment.md
 
           echo "----" >> comment.md
           echo "generated with uds-pk scan compare" >> comment.md
