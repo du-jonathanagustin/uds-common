@@ -64,6 +64,10 @@ on:
         description: Organization publishing the released scan comparison packages
         default: ""
         type: string
+      requireReleasedComparison:
+        description: Fail when a maintained package has no matching released scan
+        default: false
+        type: boolean
     secrets:
       releasedPackageReadToken:
         description: Token with read access to the released comparison packages
@@ -227,12 +231,16 @@ jobs:
           PACKAGE_PREFIX: ${{ inputs.packagePrefix }}
           PRIVATE_PACKAGE_PREFIX: ${{ inputs.privatePackagePrefix }}
           GRYPE_VERSION: ${{ inputs.grypeVersion }}
+          REQUIRE_RELEASED_COMPARISON: ${{ inputs.requireReleasedComparison }}
           SCAN_FLAVOR: ${{ inputs.scanFlavor }}
           SCAN_ARCHITECTURE: ${{ inputs.scanArchitecture }}
         run: |
           curl -sSfL https://get.anchore.io/grype | sudo sh -s -- -b /usr/local/bin "${GRYPE_VERSION}"
 
           scan_args=()
+          if [[ "$REQUIRE_RELEASED_COMPARISON" == true ]]; then
+            scan_args+=(--require-released-comparison)
+          fi
           if [[ -n "$SCAN_FLAVOR" ]]; then scan_args+=(--scan-flavor "$SCAN_FLAVOR"); fi
           if [[ -n "$SCAN_ARCHITECTURE" ]]; then scan_args+=(--scan-architecture "$SCAN_ARCHITECTURE"); fi
           if [[ -n "${UDS_CURRENT_PRODUCT_CATALOG:-}" ]]; then
