@@ -11,6 +11,9 @@ on:
   # This allows other repositories to call this workflow in a reusable way
   workflow_call:
     inputs:
+      udsCliVersion:
+        description: The UDS CLI version to install, without a leading v
+        type: string
       values-check:
         description: Opt in to the Zarf values schema freshness check
         type: boolean
@@ -28,6 +31,10 @@ on:
 permissions:
   contents: read # Allows reading the content of the repository.
 
+env:
+  # renovate: datasource=github-tags depName=defenseunicorns/uds-cli versioning=semver
+  DEFAULT_UDS_CLI_VERSION: 0.41.0
+
 jobs:
   run:
     runs-on: ubuntu-latest
@@ -43,8 +50,7 @@ jobs:
       - name: Install UDS CLI
         uses: defenseunicorns/setup-uds@d6add59d4c2ca789ed7c92741e91bd340b4e950b # v1.0.2
         with:
-          # renovate: datasource=github-tags depName=defenseunicorns/uds-cli versioning=semver
-          version: v0.41.0
+          version: v${{ inputs.udsCliVersion || env.DEFAULT_UDS_CLI_VERSION }}
 
       - name: Environment setup
         run: |

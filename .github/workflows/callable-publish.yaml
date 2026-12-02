@@ -6,6 +6,11 @@ name: Callable-Publish
 on:
   workflow_call:
     inputs:
+      udsCliVersion:
+        description: The UDS CLI version to install, without a leading v
+        # renovate: datasource=github-tags depName=defenseunicorns/uds-cli versioning=semver
+        default: 0.41.0
+        type: string
       arch:
         description: The architecture to publish for; arm64, amd64, etc. (defaults to runner architecture when empty)
         required: false
@@ -94,8 +99,7 @@ jobs:
       - name: Install UDS CLI
         uses: defenseunicorns/setup-uds@d6add59d4c2ca789ed7c92741e91bd340b4e950b # v1.0.2
         with:
-          # renovate: datasource=github-tags depName=defenseunicorns/uds-cli versioning=semver
-          version: v0.41.0
+          version: v${{ inputs.udsCliVersion }}
 
       - name: Install ORAS CLI
         if: ${{ inputs.publish-repo }}
