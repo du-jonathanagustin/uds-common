@@ -209,7 +209,7 @@ jobs:
               | select((.selector.architecture // .only.cluster.architecture // strenv(SCAN_ARCHITECTURE)) == strenv(SCAN_ARCHITECTURE))
               | .imageArchives[]?.images[]?
               | (.name // .)
-              | select(startswith(strenv(CATALOG_REPOSITORY) + ":"))]
+              | select(sub(":[^:/]+$", "") == strenv(CATALOG_REPOSITORY))]
             | select(length == 1) | .[0]
           ' "$PACKAGE_DEFINITION")
           if [[ ! "$image" =~ ^[a-zA-Z0-9._/:+-]+$ ]]; then
